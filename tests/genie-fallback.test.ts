@@ -3,7 +3,8 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../server/src/config.ts';
 import { describeLlm, modelOrder } from '../server/src/genie/llm.ts';
-import { withBackups } from '../server/src/genie/resilient.ts';
+import { plainSearch } from '../server/src/genie/intent.ts';
+import { retryAfterMs, withBackups } from '../server/src/genie/resilient.ts';
 import { app, prompts, user } from './genie-harness.ts';
 
 const DOSA = 'D0001'; // Chaat Hub 1, Bengaluru, safe for the default user
@@ -56,6 +57,22 @@ describe('switching models', () => {
       return { stream: simulateReadableStream({ chunks: [{ type: 'text-delta', id: '1', delta: 'slow' }] as any }) };
     } });
     expect((await read(withBackups([slow, fake('second', { now: 503 })] as any, { timeoutMs: 400, hedgeMs: 40 }))).text).toBe('slow');
+  });
+  it('reads when to retry from the provider', () => {
+    expect(retryAfterMs('Please retry in 57.93s.')).toBe(57930);
+    expect(retryAfterMs('Please retry in 234.2ms.')).toBe(235);
+    expect(retryAfterMs('Please try again in 1m2.5s. Need more')).toBe(62500);
+    expect(retryAfterMs('Please try again in 7m')).toBe(420000);
+    expect(retryAfterMs('high demand, try again later')).toBeUndefined();
+  });
+  it('waits for a limit that ends soon instead of failing', async () => {
+    const limited = (modelId: string, ready: number) => new MockLanguageModelV4({ modelId, doStream: async () => {
+      if (Date.now() < ready) throw Object.assign(new Error(`Please retry in ${ready - Date.now()}ms.`), { statusCode: 429 });
+      return { stream: simulateReadableStream({ chunks: [{ type: 'text-delta', id: '1', delta: modelId }] as any }) };
+    } });
+    const now = Date.now();
+    const both = withBackups([limited('later', now + 30_000), limited('soon', now + 150)] as any, { timeoutMs: 400, hedgeMs: 60 });
+    expect((await read(both)).text).toBe('soon');
   });
   it('stops everything when the user leaves', async () => {
     const s = setup('silent', 'silent');
@@ -122,8 +139,26 @@ describe('when no model answers', () => {
     const r = await (await user()).say('something nice', [{ fail: 503 }]);
     expect(r.text.match(/\?/g)).toHaveLength(1);
   });
+  it('searches by itself for a plain request, within every limit', async () => {
+    const u = await user();
+    const r = await u.say('CAN YOU SEARCH FOR A SPICY DOSA UNDER 300', [{ fail: 429 }]);
+    expect(r.error).toBeUndefined();
+    expect(r.tools).toEqual(['code:search_restaurants']);
+    expect(r.events.find((e) => e.type === 'tool-start').args).toMatchObject({ query: 'dosa', min_spice: 3, max_price: 300 });
+    const dishes = r.events.find((e) => e.type === 'tool-end').dishes;
+    expect(dishes.length).toBeGreaterThan(0);
+    expect(dishes.every((d: any) => d.price <= 300 && d.spice_level >= 3 && /dosa/i.test(d.name))).toBe(true);
+    expect(await u.orders()).toHaveLength(0);
+  });
+  it.each(['cancel my order', 'swap the paneer', 'whatever Spice House 7 recommends'])('does not search for "%s"', (text) => {
+    expect(plainSearch(text, ['dosa', 'paneer', 'biryani'])).toBeNull();
+  });
+  it('reads the food out of a message', () => {
+    expect(plainSearch('OK ORDER BIRYANI UNDER, 1000', ['dosa', 'paneer', 'biryani'])).toEqual({ query: 'biryani' });
+    expect(plainSearch('something mild with paneer', ['dosa', 'paneer', 'biryani'])).toEqual({ query: 'paneer', max_spice: 2 });
+  });
   it.each([[429, 'LLM_LIMIT'], [503, 'LLM_BUSY'], [400, 'LLM_REFUSED']])('says why when there is nothing to show: %i', async (status, code) => {
-    expect((await (await user()).say('dosa', [{ fail: status }])).error).toMatchObject({ code, message: expect.stringContaining('Nothing was ordered') });
+    expect((await (await user()).say('hello', [{ fail: status }])).error).toMatchObject({ code, message: expect.stringContaining('Nothing was ordered') });
   });
 });
 

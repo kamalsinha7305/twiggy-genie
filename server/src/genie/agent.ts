@@ -5,7 +5,7 @@ import { istMinutes } from '../domain/geo.ts';
 import { getProfile } from '../services/auth.ts';
 import type { CartView } from '../services/cart.ts';
 import { getUsuals } from '../services/memory.ts';
-import { askOrAct, buildVocabulary, claimsOrderPlaced, isAffirmative, isNegative, mergeLimits, parseStated } from './intent.ts';
+import { askOrAct, buildVocabulary, claimsOrderPlaced, isAffirmative, isNegative, mergeLimits, parseStated, plainSearch } from './intent.ts';
 import { addUsage, createModel, describeLlm, noUsage } from './llm.ts';
 import { connectMcp } from './mcp-client.ts';
 import { buildInstructions } from './prompt.ts';
@@ -138,6 +138,10 @@ export async function runTurn(ctx: Ctx, userId: string, text: string, emit: Emit
     if (question) {
       state.justAsked = true;
       return say(question);
+    }
+    if (!tools.found) {
+      const search = plainSearch(text, await vocabulary(ctx));
+      if (search) await tools.run('search_restaurants', search, 'code');
     }
     const dishes = tools.found?.dishes.slice(0, 4) ?? [];
     if (dishes.length) {

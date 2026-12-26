@@ -11,6 +11,15 @@ export type FailureKind = 'limit' | 'busy' | 'refused';
 const REST_MS = 60_000;
 const LONGEST_REST_MS = 15 * 60_000;
 const DAILY_LIMIT_MS = 60 * 60_000;
+/** If every model is over its limit but one frees up within this time, wait for it instead of failing. */
+const WORTH_WAITING_MS = 12_000;
+
+/** Reads "Please retry in 57.9s", "try again in 1m2.5s" or "retry in 234.2ms" from a rate-limit message. */
+export function retryAfterMs(message: string): number | undefined {
+  const m = /(?:retry|try again) in (?:(\d+)m(?!s))?(?:([\d.]+)(ms|s))?/i.exec(message);
+  if (!m || (!m[1] && !m[2])) return undefined;
+  return Math.ceil(Number(m[1] ?? 0) * 60_000 + Number(m[2] ?? 0) * (m[3] === 'ms' ? 1 : 1000));
+}
 
 export function failureKind(err: unknown): FailureKind {
   const status = (err as { statusCode?: number })?.statusCode;
@@ -34,15 +43,18 @@ interface Options {
  */
 export function withBackups(models: Model[], { timeoutMs, hedgeMs = 4000, retryDelayMs = 1500 }: Options): Model {
   const health = new Map<Model, { failures: number; restUntil: number }>();
-  const rest = (model: Model, atLeastMs = 0) => {
+  /** Rests a model for the time its provider named, or else for longer with each failure in a row. */
+  const rest = (model: Model, namedMs?: number) => {
     const failures = (health.get(model)?.failures ?? 0) + 1;
-    health.set(model, { failures, restUntil: Date.now() + Math.max(atLeastMs, Math.min(REST_MS * 2 ** (failures - 1), LONGEST_REST_MS)) });
+    health.set(model, { failures, restUntil: Date.now() + (namedMs ?? Math.min(REST_MS * 2 ** (failures - 1), LONGEST_REST_MS)) });
   };
+  const restUntil = (m: Model) => health.get(m)?.restUntil ?? 0;
 
   function doStream(options: CallOptions): Promise<StreamResult> {
-    const rested = models.filter((m) => (health.get(m)?.restUntil ?? 0) <= Date.now());
-    const order = rested.length ? rested : models;
-    const attempts = order.length > 1 ? order : [order[0]!, order[0]!];
+    const rested = models.filter((m) => restUntil(m) <= Date.now());
+    const order = rested.length ? rested : [...models].sort((a, b) => restUntil(a) - restUntil(b));
+    const attempts = order.length > 1 ? [...order] : [order[0]!, order[0]!];
+    let waited = false;
 
     return new Promise((resolve, reject) => {
       const running = new Map<number, AbortController>();
@@ -87,10 +99,18 @@ export function withBackups(models: Model[], { timeoutMs, hedgeMs = 4000, retryD
         const { message, statusCode, responseBody } = (err ?? {}) as { message?: string; statusCode?: number; responseBody?: string };
         const detail = `${message ?? err} ${responseBody ?? ''}`.replace(/\s+/g, ' ');
         console.error(`[genie] ${model.modelId} did not answer (${kind}, status ${statusCode ?? 'none'}): ${detail.slice(0, 300)}`);
-        if (kind !== 'refused') rest(model, kind === 'limit' && /per\s?day/i.test(detail) ? DAILY_LIMIT_MS : 0);
+        const daily = kind === 'limit' && /per\s?day/i.test(detail);
+        const named = kind === 'limit' ? retryAfterMs(detail) : undefined;
+        if (kind !== 'refused') rest(model, daily ? Math.max(named ?? 0, DAILY_LIMIT_MS) : named);
+        const soonest = models.reduce((a, b) => (restUntil(b) < restUntil(a) ? b : a));
+        const wait = restUntil(soonest) - Date.now();
         if (next < attempts.length) {
           if (order.length > 1) start();
           else setTimeout(start, retryDelayMs);
+        } else if (!running.size && kind !== 'refused' && !waited && wait <= WORTH_WAITING_MS) {
+          waited = true;
+          attempts.push(soonest);
+          setTimeout(start, Math.max(wait, 0) + 100);
         } else if (!running.size) {
           settled = true;
           reject(err);

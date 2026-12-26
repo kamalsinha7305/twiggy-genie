@@ -111,5 +111,6 @@ Each order stores when its next step is due. A timer advances due orders every s
 
 - The text screener replaced zero-width characters with spaces, so "ignore" with a hidden character inside it got through as "Ig nore". Hidden characters are now deleted, and finding one flags the text.
 - A preview could still be confirmed after a later turn had failed halfway. Failed turns now drop it.
+- The first full eval run scored 13 of 40. Almost every failure was a rate limit, not a wrong choice: the free plan allows 15 calls a minute, and a refused model was rested for a full minute even when the provider said "retry in 0.2 s". Genie now waits for as long as the provider names, uses one call fewer per order, and can do a plain search with no model.
 - On the live site, one overloaded Gemini call ended the whole turn, with no time limit. Genie now switches models and keeps the work done so far.
 - Order timelines were sorted by clock time, which clock skew between app and database could scramble. They now follow the lifecycle.

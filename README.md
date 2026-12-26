@@ -97,6 +97,8 @@ The suite drives the server through a real MCP client over HTTP and checks resul
 ```bash
 npm run eval                    # all 40 intents and 6 multi-turn conversations
 npm run eval -- --ids 1,5,6     # some of them
+npm run eval -- --rpm 12        # stay under a free plan's limit of 15 model calls a minute
+npm run eval -- --base https://twiggy-genie-3j9p.onrender.com    # test a deployed server
 npm run eval -- --write         # also update the table below
 ```
 
@@ -120,7 +122,8 @@ Free Gemini plans have low limits, and any model can be overloaded. Genie handle
 - Each step goes to the first model that answers: `gemini-3.8-flash`, then `gemini-3.6-flash`, then `gemini-3.5-flash-lite`. The next one starts after 4 seconds of silence, or at once on an error. A model that failed is skipped for a minute, then longer each time in a row. `LLM_BACKUP_MODELS` changes the list.
 - Two providers can work together. With `LLM_PROVIDER=google,groq` and both keys set, Groq steps in when Gemini is slow or down.
 - The **Add**, **Review and order** and **Yes** buttons never use a model.
-- If no model answers, Genie shows the dishes it found or previews the cart it had filled. Only when there is nothing to show does the user see an error, and it says why. The server log has the provider's own message.
+- If a model is over its limit but frees up within 12 seconds, Genie waits for it.
+- If no model answers, Genie shows the dishes it found or previews the cart it had filled. For a plain request ("biryani under 1000") it searches by itself. Only when there is nothing to show does the user see an error, and it says why. The server log has the provider's own message.
 
 ## Decisions worth knowing
 

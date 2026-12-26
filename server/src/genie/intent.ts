@@ -148,6 +148,21 @@ export function askOrAct(text: string, s: { hasFoodContext: boolean; justAsked: 
   return { mode: 'act', reason: 'No rule applies, so the model decides.' };
 }
 
+const FILLER = new Set(['order', 'under', 'below', 'search', 'find', 'want', 'need', 'some', 'something', 'with', 'without', 'from', 'please', 'should', 'give', 'show', 'have', 'fast', 'free', 'light', 'spicy']);
+/**
+ * A search read straight from the message, for when no model is available: food words plus "spicy" or
+ * "mild". Price, time, diet and allergy limits are added to every search anyway. Null when the message
+ * is not a plain request for food.
+ */
+export function plainSearch(text: string, vocabulary: string[]): { query?: string; min_spice?: number; max_spice?: number } | null {
+  if (NOT_AN_ORDER.test(text) || EDIT.test(text)) return null;
+  const query = words(text).filter((w) => w.length > 2 && !FILLER.has(w) && vocabulary.some((v) => wordMatches(w, v))).join(' ');
+  const mild = /\b(mild|not (?:too )?spicy|less spicy|kam teekha)\b/i.test(text);
+  const hot = !mild && /\b(spicy|teekha|tikha|masaledar)\b/i.test(text);
+  if (!query && !mild && !hot) return null;
+  return { ...(query ? { query } : {}), ...(hot ? { min_spice: 3 } : {}), ...(mild ? { max_spice: 2 } : {}) };
+}
+
 const mentionsFood = (text: string, vocabulary: string[]) =>
   words(text).some((w) => w.length > 2 && vocabulary.some((v) => wordMatches(w, v)));
 

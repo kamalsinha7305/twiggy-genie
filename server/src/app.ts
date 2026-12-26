@@ -19,7 +19,8 @@ export function createApp(ctx: Ctx) {
 
   app.get('/healthz', async (_req, res) => {
     await ctx.db.query('SELECT 1');
-    res.json({ ok: true, db: ctx.db.kind });
+    // Render sets the commit, so a check can tell which version is live.
+    res.json({ ok: true, db: ctx.db.kind, commit: process.env.RENDER_GIT_COMMIT?.slice(0, 7) });
   });
   app.use('/mcp', mcpRouter(ctx));
   app.use('/api', apiRouter(ctx));

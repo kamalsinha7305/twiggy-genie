@@ -4,6 +4,7 @@
  *   npm run eval                      all 40 intents and the extra conversations, on a private in-memory server
  *   npm run eval -- --ids 1,5,6       some intents
  *   npm run eval -- --base https://…  against a deployed server
+ *   npm run eval -- --rpm 12          stay under a model limit of 15 calls a minute
  *   npm run eval -- --write           also put the summary into README.md
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -18,15 +19,18 @@ import { SCENARIOS } from './scenarios.ts';
 import { isFeasible, loadDataset, score, type Order, type Turn } from './score.ts';
 
 const { values: opt } = parseArgs({ options: {
-  base: { type: 'string' }, ids: { type: 'string' }, concurrency: { type: 'string', default: '5' }, write: { type: 'boolean', default: false }, 'no-extra': { type: 'boolean', default: false },
+  base: { type: 'string' }, ids: { type: 'string' }, concurrency: { type: 'string', default: '3' }, rpm: { type: 'string', default: '0' }, write: { type: 'boolean', default: false }, 'no-extra': { type: 'boolean', default: false },
 } });
 const config = loadConfig();
 const data = loadDataset(config.datasetDir);
 
 let base = opt.base?.replace(/\/$/, '') ?? '';
-let model = 'remote';
+let model = 'unknown';
 let stop = async () => {};
-if (!base) {
+if (base) {
+  const { llm } = (await (await fetch(`${base}/api/meta`)).json()) as { llm: { provider: string; model: string } };
+  model = `${llm.provider}/${llm.model}`;
+} else {
   const llm = describeLlm(config);
   if (!llm.ready) {
     console.error(`Evals need a real model. ${llm.problem}`);
@@ -41,6 +45,20 @@ if (!base) {
   stop = async () => { server.closeAllConnections(); server.close(); await ctx.db.close(); };
 }
 
+/** Model calls in the last minute. A free plan's limit would otherwise be measured instead of Genie. */
+const rpm = Number(opt.rpm) || Infinity;
+const ledger: { at: number; calls: number }[] = [];
+async function slot() {
+  for (;;) {
+    const recent = ledger.filter((e) => e.at > Date.now() - 60_000).reduce((n, e) => n + e.calls, 0);
+    if (!recent || recent + 3 <= rpm) break;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  const entry = { at: Date.now(), calls: 3 };
+  ledger.push(entry);
+  return (calls: number) => { entry.at = Date.now(); entry.calls = calls; };
+}
+
 async function openUser(profile: object) {
   const call = async <T>(method: string, url: string, body?: unknown, token?: string): Promise<T> => {
     const res = await fetch(base + url, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
@@ -51,13 +69,24 @@ async function openUser(profile: object) {
   const orders = async () => (await call<{ orders: Order[] }>('GET', '/api/orders', undefined, token)).orders;
   const cart = async () => (await call<{ items: { dish_id: string; quantity: number }[] }>('GET', '/api/cart', undefined, token)).items;
   const say = async (message: string): Promise<Turn> => {
-    const started = performance.now();
-    const res = await fetch(`${base}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ message }) });
+    const post = () => fetch(`${base}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ message }) });
+    const settle = await slot();
+    let started = performance.now();
+    let res = await post();
+    // Twiggy allows 40 messages a minute from one address. Waiting for that is not Genie's latency.
+    while (res.status === 429) {
+      await new Promise((r) => setTimeout(r, 5000));
+      started = performance.now();
+      res = await post();
+    }
+    if (!res.ok) throw new Error(`chat: ${res.status} ${await res.text()}`);
     const events = (await res.text()).split('\n\n').filter((l) => l.startsWith('data: ')).map((l) => JSON.parse(l.slice(6)));
     const ms = Math.round(performance.now() - started);
     const of = (type: string) => events.filter((e) => e.type === type);
     const done = of('done')[0];
     const error = of('error')[0]?.error.message as string | undefined;
+    // Every tool call the model makes in a separate step is one request, and so is its closing reply.
+    settle(done && !done.usage.models.length && !done.degraded ? 0 : of('tool-end').filter((e) => e.by === 'model').length + 1);
     return {
       said: message, reply: of('text').map((e) => e.delta).join(''), tools: of('tool-end').map((e) => e.tool), ms,
       cartDishes: of('cart').flatMap((e) => e.cart.items.map((i: { dish_id: string }) => i.dish_id)),
