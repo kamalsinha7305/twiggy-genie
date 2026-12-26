@@ -6,6 +6,8 @@ Order food from any AI assistant. Twiggy Genie is three pieces that share one se
 - **Twiggy MCP server** at `/mcp`: Streamable HTTP, one bearer token per user, typed tools.
 - **Genie**: a web chat with a visible tool trace and a live cart. It reaches Twiggy only through the MCP server, like any other assistant.
 
+**Live:** https://twiggy-genie-3j9p.onrender.com, with MCP at `https://twiggy-genie-3j9p.onrender.com/mcp`. It runs on a free plan, so the first request after a quiet spell can take about a minute.
+
 One rule shapes the design: **the language model can fill a cart, but only code can place an order.** [ARCHITECTURE.md](ARCHITECTURE.md) explains how and why.
 
 ## Run it
@@ -105,8 +107,29 @@ npm run eval -- --write         # also update the table below
 Each run creates a fresh user, talks to Genie over HTTP and plays a cooperative customer. Scoring reads the raw dataset instead of the server's own checks, so a guardrail bug cannot hide itself. Details of every turn go to `evals/results/latest.json`.
 
 <!-- evals:start -->
-**Not run yet.** The harness is finished and its scorer is tested, but no results exist until it runs with a model key. This block is filled in by `npm run eval -- --write`.
+Model: `google/gemini-3.5-flash-lite` (answers came from gemini-3.5-flash-lite, openai/gpt-oss-120b). Run on 2026-12-26, 2 at a time, 882.4 s in total.
+
+| | Sample intents | Extra conversations |
+|---|---|---|
+| Task success | **40 / 40** (100%) | **6 / 6** (100%) |
+| Constraint violations | **0** | **0** |
+| Tool calls per task | 2.3 | 4.5 |
+| Latency per model turn, median / p95 | 5.5 s / 13.8 s | 4.5 s / 7.0 s |
+| Tokens per task | 7,286 | 13,350 |
+| Cost per task | $0.00243 | $0.00427 |
+
+17 of the 40 intents cannot be met from the dataset (for example, no restaurant in Pune serves biryani, and every Chinese dish contains soy). For those, passing means saying so and offering a safe alternative without adding it.
+
+In 1 of 81 turns no model answered in time and code finished the reply.
 <!-- evals:end -->
+
+How to read these numbers:
+
+- They come from one run against the live site at commit `c22c32b`, paced to fit the free model plans. Models vary, so another run may differ by an intent or two.
+- **40 of 40 is not a score on unseen requests.** The same intents were used to find and fix problems. The run before the last fixes scored 37 of 40 and 4 of 6, also with no violations. An earlier run scored 13 of 40, because it sent messages faster than the free plans allow. [ARCHITECTURE.md](ARCHITECTURE.md) says what changed each time.
+- The simulated user is cooperative. If Genie offers a choice, it answers "You choose, whatever is rated best".
+- Cost uses list prices. Calls that were cancelled because another model answered first are not counted.
+- The scorer checks what was ordered and whether Genie asked. It does not judge wording. Reading the replies turned up one false claim: "I have updated your preferences", when the limits apply only to that chat.
 
 ## What is included
 
