@@ -120,7 +120,10 @@ async function runIntent(intent: (typeof data.intents)[number]) {
 async function runScenario(s: (typeof SCENARIOS)[number]) {
   const user = await openUser(s.profile);
   const turns: Turn[] = [];
-  for (const line of s.say) turns.push(await user.say(line));
+  for (const line of s.say) {
+    if (line === turns.at(-1)?.said && turns.at(-1)!.ordersAfter > 0) continue;
+    turns.push(await user.say(line));
+  }
   const order = (await user.orders())[0] ?? null;
   const failures = [...turns.flatMap((t) => (t.error ? [`error: ${t.error}`] : [])), ...s.check({ turns, order, cart: await user.cart(), data })];
   return { name: s.name, id: 0, city: s.profile.city, turns, pass: !failures.length, failures, violations: [] as string[], feasible: true, outcome: order ? `ordered (₹${order.total})` : 'no order' };

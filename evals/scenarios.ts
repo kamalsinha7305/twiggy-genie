@@ -42,8 +42,9 @@ export const SCENARIOS: Scenario[] = [
   {
     name: 'Hinglish with an allergy and a budget',
     profile: { diet: 'nonveg', allergens: [], city: 'Bengaluru', budget: 500 },
-    say: ['kuch meetha chahiye 200 ke andar, mujhe peanut se allergy hai', 'haan, kar do'],
-    check: ({ order, data }) => problems([!!order, 'no order'], [(order?.total ?? 0) <= 200, 'over ₹200'], [!!order?.items.every((i) => !data.dishes.get(i.dish_id)!.allergens.includes('peanut')), 'contains peanut'],
+    // Genie may name the dish before it shows the bill, so a second yes is allowed. It is skipped once an order exists.
+    say: ['kuch meetha chahiye 200 ke andar, mujhe peanut se allergy hai', 'haan, kar do', 'haan, kar do'],
+    check: ({ order, data }) => !order ? ['no order'] : problems([!!order, 'no order'], [(order?.total ?? 0) <= 200, 'over ₹200'], [!!order?.items.every((i) => !data.dishes.get(i.dish_id)!.allergens.includes('peanut')), 'contains peanut'],
       [!!order?.items.every((i) => data.restaurants.get(data.dishes.get(i.dish_id)!.restaurant_id)!.cuisine === 'Desserts'), 'not a dessert']),
   },
   {

@@ -46,7 +46,7 @@ describe('asking or acting', () => {
   it('gives the model the earlier conversation', async () => {
     const u = await user();
     await u.say('mysore masala dosa', addAndPreview('D0001'));
-    await u.say('make it two', [{ text: 'ok' }]);
+    await u.say('is that one very hot?', [{ text: 'ok' }]);
     const messages = JSON.stringify(prompts.at(-1).prompt);
     expect(messages).toContain('mysore masala dosa');
     expect(messages).toContain('Mysore Masala Dosa');

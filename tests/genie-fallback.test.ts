@@ -3,9 +3,9 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../server/src/config.ts';
 import { describeLlm, modelOrder } from '../server/src/genie/llm.ts';
-import { plainSearch } from '../server/src/genie/intent.ts';
+import { plainSearch, quantityEdit } from '../server/src/genie/intent.ts';
 import { retryAfterMs, withBackups } from '../server/src/genie/resilient.ts';
-import { app, prompts, user } from './genie-harness.ts';
+import { addAndPreview, app, prompts, user } from './genie-harness.ts';
 
 const DOSA = 'D0001'; // Chaat Hub 1, Bengaluru, safe for the default user
 const auth = (token: string) => ({ 'Content-Type': 'application/json', Authorization: `Bearer ${token}` });
@@ -160,6 +160,37 @@ describe('when no model answers', () => {
   it.each([[429, 'LLM_LIMIT'], [503, 'LLM_BUSY'], [400, 'LLM_REFUSED']])('says why when there is nothing to show: %i', async (status, code) => {
     expect((await (await user()).say('hello', [{ fail: status }])).error).toMatchObject({ code, message: expect.stringContaining('Nothing was ordered') });
   });
+});
+
+describe('messages with one meaning', () => {
+  it('changes the quantity of the only dish without a model, then asks again', async () => {
+    const u = await user();
+    await u.say('a mysore masala dosa', addAndPreview(DOSA));
+    prompts.length = 0;
+    const r = await u.say('make it two');
+    expect(r.tools).toEqual(['code:update_cart_item', 'code:preview_order']);
+    expect(r.text).toMatch(/2 × Mysore Masala Dosa[\s\S]*Shall I place this order\?/);
+    expect(prompts).toHaveLength(0);
+    expect(await u.orders()).toHaveLength(0);
+    await u.say('yes');
+    expect((await u.orders())[0].items[0].quantity).toBe(2);
+  });
+  it('asks one fixed question when there is nothing to change', async () => {
+    const r = await (await user()).say('make it two');
+    expect(r.text).toMatch(/^[^?]*\?$/);
+    expect(prompts).toHaveLength(0);
+  });
+  it('shows the bill again for a yes whose preview was lost, and orders only after the next yes', async () => {
+    const u = await user();
+    await u.say('a mysore masala dosa', addAndPreview(DOSA));
+    await u.say('hello', [{ fail: 429 }]);
+    expect((await u.say('yes')).text).toMatch(/Shall I place this order\?/);
+    expect(await u.orders()).toHaveLength(0);
+    await u.say('yes');
+    expect(await u.orders()).toHaveLength(1);
+  });
+  it.each([['make it two', 2], ['Okay, make it 3 please', 3], ['change it to four', 4]])('reads "%s"', (text, n) => expect(quantityEdit(text)).toBe(n));
+  it.each(['make it two and add a naan', 'make it spicy', 'make it 50', 'make two dosas'])('leaves "%s" to the model', (text) => expect(quantityEdit(text)).toBeNull());
 });
 
 describe('buttons', () => {

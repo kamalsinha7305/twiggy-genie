@@ -115,8 +115,10 @@ export function mergeLimits(prev: Limits, said: Stated, text: string): Limits {
 export interface AskOrAct {
   mode: 'ask' | 'act';
   reason: string;
-  /** On ask: a ready question, used only when no model is available to phrase one. */
+  /** On ask: a ready question, for when no model is available to phrase one. */
   question?: string;
+  /** There is only one thing to ask, so the ready question is used and no model is called. */
+  fixed?: boolean;
 }
 
 const SPECIFIC: [RegExp, string][] = [
@@ -138,7 +140,7 @@ const EDIT = /\b(make (?:it|that|them)|double (?:it|that)|one more|another|same 
 export function askOrAct(text: string, s: { hasFoodContext: boolean; justAsked: boolean; vocabulary: string[] }): AskOrAct {
   if (s.justAsked) return { mode: 'act', reason: 'The last reply was already a question, so use what the user gave and sensible defaults.' };
   if (EDIT.test(text) && !s.hasFoodContext && !mentionsFood(text, s.vocabulary)) {
-    return { mode: 'ask', reason: 'The user wants to change something, but the cart is empty and no dish has been discussed.', question: 'Your cart is empty right now. Which dish did you have in mind?' };
+    return { mode: 'ask', reason: 'The user wants to change something, but the cart is empty and no dish has been discussed.', question: 'Your cart is empty right now. Which dish did you have in mind?', fixed: true };
   }
   if (NOT_AN_ORDER.test(text)) return { mode: 'act', reason: 'Not a food choice.' };
   const detail = SPECIFIC.find(([re]) => re.test(text));
@@ -146,6 +148,14 @@ export function askOrAct(text: string, s: { hasFoodContext: boolean; justAsked: 
   if (mentionsFood(text, s.vocabulary)) return { mode: 'act', reason: 'The user named a food.' };
   if (HUNGRY.test(text) && !s.hasFoodContext) return { mode: 'ask', reason: 'The user wants food but gave no dish, cuisine, taste or price.', question: 'Happy to help! Are you in the mood for something spicy, something light, or something sweet?' };
   return { mode: 'act', reason: 'No rule applies, so the model decides.' };
+}
+
+const COUNT: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+/** The new quantity when the whole message is "make it two". With one dish in the cart that leaves nothing for a model to decide. */
+export function quantityEdit(text: string): number | null {
+  const m = /^\W*(?:(?:please|ok|okay|yes|haan)[,\s]+)*(?:make|change) (?:it|that)(?: to)? (\d{1,2}|[a-z]+)(?: (?:portions?|plates?|please|instead))*\W*$/i.exec(text);
+  const n = m ? COUNT[m[1]!.toLowerCase()] ?? Number(m[1]) : NaN;
+  return n >= 1 && n <= 20 ? n : null;
 }
 
 const FILLER = new Set(['order', 'under', 'below', 'search', 'find', 'want', 'need', 'some', 'something', 'with', 'without', 'from', 'please', 'should', 'give', 'show', 'have', 'fast', 'free', 'light', 'spicy']);

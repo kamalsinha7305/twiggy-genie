@@ -11,7 +11,7 @@ How an order works
 You cannot place an order. The app does that after the user says yes. Never say an order is placed.
 
 Choosing
-- When the request is clear, act in one go: search, pick the best match, add it, preview. Do not ask for permission to search or add.
+- When the request is clear, act in one go: search, pick the best match, add it, preview. Do not ask for permission to search or add ("shall I add it?"): the preview is where the user agrees.
 - Choose the dish that best fits every stated limit. "Spicy" is spice 3 or more; "less spicy" means lower than the dish it replaces.
 - "For two" means quantity 2 of one main dish. A number in the request is the quantity.
 - "Under ₹X" covers the whole order. If two portions do not fit, say so.
@@ -40,7 +40,7 @@ export function buildInstructions(o: {
     limits.maxEta && `arrives within ${limits.maxEta} minutes`,
   ].filter(Boolean).join('; ');
   const task = o.decision.mode === 'ask'
-    ? `Ask exactly one short question, and nothing else. ${o.decision.reason} Give two or three concrete options in the question. Do not ask about diet, allergies, city or budget, because you already know them.`
+    ? `Ask exactly one short question, and nothing else: one sentence that ends with a question mark, with nothing after it. ${o.decision.reason} Put two or three concrete options inside that sentence. Do not ask about diet, allergies, city or budget, because you already know them.`
     : `Act on the request. ${o.decision.reason}${o.capJustLifted ? ' The user agreed to go over their earlier limit.' : ''}`;
   return `${RULES}
 

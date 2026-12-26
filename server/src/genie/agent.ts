@@ -5,7 +5,7 @@ import { istMinutes } from '../domain/geo.ts';
 import { getProfile } from '../services/auth.ts';
 import type { CartView } from '../services/cart.ts';
 import { getUsuals } from '../services/memory.ts';
-import { askOrAct, buildVocabulary, claimsOrderPlaced, isAffirmative, isNegative, mergeLimits, parseStated, plainSearch } from './intent.ts';
+import { askOrAct, buildVocabulary, claimsOrderPlaced, isAffirmative, isNegative, mergeLimits, parseStated, plainSearch, quantityEdit } from './intent.ts';
 import { addUsage, createModel, describeLlm, noUsage } from './llm.ts';
 import { connectMcp } from './mcp-client.ts';
 import { buildInstructions } from './prompt.ts';
@@ -67,6 +67,7 @@ export async function runTurn(ctx: Ctx, userId: string, text: string, emit: Emit
     else if (swap) await add(swap.dishId, true);
     else if (pending && isAffirmative(text)) await confirm(pending);
     else if (pending && isNegative(text)) say('Okay, nothing was ordered. Your cart is still here if you want to change something.');
+    else if (await handledWithoutModel()) { /* nothing left to decide */ }
     else await think();
   } catch (err) {
     // The turn still counts, so a preview from before the failure can no longer be confirmed by a later "yes".
@@ -109,6 +110,26 @@ export async function runTurn(ctx: Ctx, userId: string, text: string, emit: Emit
       return say("I lost the connection while placing that, so I can't be sure it went through. Check your orders before trying again.");
     }
     say(`Nothing was ordered. ${res.error.message}`);
+  }
+
+  /** Messages with only one possible meaning. Faster than a model, and they still work when none answers. */
+  async function handledWithoutModel(): Promise<boolean> {
+    const quantity = quantityEdit(text);
+    // A "yes" with no preview to confirm, for example because the turn after it failed: show the bill again.
+    const strayYes = isAffirmative(text) && !capLifted && !justAsked;
+    if (!quantity && !strayYes) return false;
+    const res = await mcp.call('view_cart', {});
+    const items = res.ok ? (res.data as unknown as CartView).items : [];
+    if (quantity) {
+      if (items.length !== 1) return false;
+      const changed = await tools.run('update_cart_item', { dish_id: items[0]!.dish_id, quantity }, 'code');
+      if (!changed.ok) say(changed.error.message);
+      else await preview();
+      return true;
+    }
+    if (!items.length) return false;
+    await preview();
+    return true;
   }
 
   async function preview() {
@@ -173,6 +194,10 @@ export async function runTurn(ctx: Ctx, userId: string, text: string, emit: Emit
       vocabulary: await vocabulary(ctx),
     });
     emit({ type: 'decision', mode: decision.mode, reason: decision.reason });
+    if (decision.fixed) {
+      state.justAsked = true;
+      return say(decision.question!);
+    }
 
     let previewed = false;
     const result = streamText({
@@ -218,7 +243,7 @@ export async function runTurn(ctx: Ctx, userId: string, text: string, emit: Emit
     if (tools.preview) return showPreview();
     if (tools.overCap) state.capAskedAt = turn;
     if (!reply.trim()) say("Sorry, I got stuck on that one. Could you say it another way?");
-    state.justAsked = reply.trim().endsWith('?');
+    state.justAsked = decision.mode === 'ask' || reply.trim().endsWith('?');
   }
 }
 
