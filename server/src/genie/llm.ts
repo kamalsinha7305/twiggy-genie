@@ -37,29 +37,55 @@ type LlmStatus =
   | { ready: true; provider: string; model: string }
   | { ready: false; provider: string; model: string; problem: string };
 
-/** The provider is always an explicit choice: a stray API key in the environment is never spent. */
+/**
+ * Providers are always an explicit choice: a stray API key in the environment is never spent.
+ * LLM_PROVIDER can list several ("google,groq"). The first leads and the others stand in for it.
+ */
+function chosen(config: Config) {
+  const names = [...new Set(config.llm.provider.split(',').map((n) => n.trim()).filter(Boolean))];
+  const known = names.filter((n) => PROVIDERS[n]);
+  const usable = known.flatMap((name) => {
+    const provider = PROVIDERS[name]!;
+    const key = provider.keys.map((k) => process.env[k]).find(Boolean);
+    return key ? [{ name, provider, key }] : [];
+  });
+  return { names, known, usable };
+}
+
 export function describeLlm(config: Config): LlmStatus {
-  const { provider, model } = config.llm;
-  const p = PROVIDERS[provider];
-  if (!p) return { ready: false, provider, model, problem: `Set LLM_PROVIDER to one of ${Object.keys(PROVIDERS).join(', ')}, and add its API key.` };
-  const chosen = model || p.defaultModel;
-  if (!p.keys.some((k) => process.env[k])) return { ready: false, provider, model: chosen, problem: `LLM_PROVIDER is ${provider}, but ${p.keys[0]} is not set.` };
-  return { ready: true, provider, model: chosen };
+  const { names, known, usable } = chosen(config);
+  const lead = usable[0];
+  if (lead) return { ready: true, provider: lead.name, model: (lead.name === names[0] && config.llm.model) || lead.provider.defaultModel };
+  const [name] = known;
+  if (!name) return { ready: false, provider: config.llm.provider, model: config.llm.model, problem: `Set LLM_PROVIDER to one of ${Object.keys(PROVIDERS).join(', ')}, and add its API key.` };
+  return { ready: false, provider: name, model: config.llm.model || PROVIDERS[name]!.defaultModel, problem: `LLM_PROVIDER is ${config.llm.provider}, but ${PROVIDERS[name]!.keys[0]} is not set.` };
+}
+
+/** Models in the order to try them. Another provider comes before a second model of the same one, because an outage often covers a whole provider. */
+export function modelOrder(config: Config): { provider: string; model: string }[] {
+  const { usable } = chosen(config);
+  const status = describeLlm(config);
+  const { backups } = config.llm;
+  const leads = usable.map(({ name, provider }) => ({ provider: name, model: name === status.provider ? status.model : provider.defaultModel }));
+  const seconds = usable.flatMap(({ name, provider }, i) => {
+    const own = i === 0 && backups !== undefined ? (backups === 'none' ? [] : backups.split(',').map((m) => m.trim()).filter(Boolean)) : provider.backups ?? [];
+    return own.map((model) => ({ provider: name, model }));
+  });
+  return [...leads, ...seconds].filter((m, i, all) => all.findIndex((o) => o.provider === m.provider && o.model === m.model) === i);
 }
 
 const built = new WeakMap<Config, LanguageModel>();
 /** Built once per server, because it remembers which models are resting. */
 export function createModel(config: Config): LanguageModel | null {
-  const status = describeLlm(config);
-  if (!status.ready) return null;
+  if (!describeLlm(config).ready) return null;
   let model = built.get(config);
   if (!model) {
-    const p = PROVIDERS[status.provider]!;
-    const key = process.env[p.keys.find((k) => process.env[k])!]!;
-    const { backups } = config.llm;
-    const others = backups === undefined ? p.backups ?? [] : backups === 'none' ? [] : backups.split(',').map((m) => m.trim()).filter(Boolean);
-    const names = [...new Set([status.model, ...others])];
-    model = withBackups(names.map((m) => p.create(key, m) as Parameters<typeof withBackups>[0][number]), { timeoutMs: config.llm.timeoutMs });
+    const { usable } = chosen(config);
+    const models = modelOrder(config).map(({ provider, model: id }) => {
+      const p = usable.find((u) => u.name === provider)!;
+      return p.provider.create(p.key, id) as Parameters<typeof withBackups>[0][number];
+    });
+    model = withBackups(models, { timeoutMs: config.llm.timeoutMs });
     built.set(config, model);
   }
   return model;

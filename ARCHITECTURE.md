@@ -79,7 +79,7 @@ On top of that, descriptions are screened when seeded. Suspicious sentences are 
 
 ## When a model fails
 
-A turn takes several model calls, so one overloaded call used to lose the whole turn, including a cart already filled. `resilient.ts` wraps several models as one. Each step goes to the first model that sends content within 15 seconds, so a switch keeps every tool result so far. A reply that has started never changes model midway, because the user has already read part of it.
+A turn takes several model calls, so one overloaded call used to lose the whole turn, including a cart already filled. `resilient.ts` wraps several models as one. Each step goes to the first model that sends content, so a switch keeps every tool result so far. After 4 seconds of silence the next model starts too, and the slower one is cancelled. Cancelled calls report no tokens, so the cost figures leave them out. A reply that has started never changes model midway, because the user has already read part of it.
 
 If every model fails, code finishes the turn from what the tools did. It never orders: it can only show dishes, show a preview, or ask. The `done` event marks such turns `degraded`, and the evals count them.
 

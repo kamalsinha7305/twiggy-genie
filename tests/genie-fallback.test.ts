@@ -1,6 +1,8 @@
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { loadConfig } from '../server/src/config.ts';
+import { describeLlm, modelOrder } from '../server/src/genie/llm.ts';
 import { withBackups } from '../server/src/genie/resilient.ts';
 import { app, prompts, user } from './genie-harness.ts';
 
@@ -26,7 +28,7 @@ describe('switching models', () => {
   const setup = (a: Behaviour, b: Behaviour) => {
     const [first, second] = [{ now: a }, { now: b }];
     const [m1, m2] = [fake('first', first), fake('second', second)];
-    return { first, second, m1, m2, both: withBackups([m1, m2] as any, { timeoutMs: 150 }) };
+    return { first, second, m1, m2, both: withBackups([m1, m2] as any, { timeoutMs: 400, hedgeMs: 60 }) };
   };
 
   it.each([[429], [503], ['silent' as const]])('goes to the backup when the first model gives %s, and lets the first rest', async (problem) => {
@@ -42,6 +44,27 @@ describe('switching models', () => {
     s.first.now = 'ok';
     expect((await read(s.both)).text).toBe('first');
   });
+  it('starts a second model after a short silence instead of waiting for the time limit', async () => {
+    const s = setup('silent', 'ok');
+    const started = performance.now();
+    await read(s.both);
+    expect(performance.now() - started).toBeLessThan(300);
+  });
+  it('still waits for a slow model when the backup fails', async () => {
+    const slow = new MockLanguageModelV4({ modelId: 'slow', doStream: async () => {
+      await new Promise((r) => setTimeout(r, 150));
+      return { stream: simulateReadableStream({ chunks: [{ type: 'text-delta', id: '1', delta: 'slow' }] as any }) };
+    } });
+    expect((await read(withBackups([slow, fake('second', { now: 503 })] as any, { timeoutMs: 400, hedgeMs: 40 }))).text).toBe('slow');
+  });
+  it('stops everything when the user leaves', async () => {
+    const s = setup('silent', 'silent');
+    const leave = new AbortController();
+    const call = s.both.doStream({ prompt: [], abortSignal: leave.signal } as any);
+    leave.abort();
+    await expect(call).rejects.toThrow();
+    expect(s.m2.doStreamCalls).toHaveLength(0);
+  });
   it('does not switch once a reply has started', async () => {
     const s = setup('breaks', 'ok');
     expect(await read(s.both)).toMatchObject({ text: 'first', error: { message: 'cut off' } });
@@ -51,6 +74,31 @@ describe('switching models', () => {
     const m = fake('only', { now: 503 });
     await expect(read(withBackups([m] as any, { timeoutMs: 150, retryDelayMs: 1 }))).rejects.toThrow();
     expect(m.doStreamCalls).toHaveLength(2);
+  });
+});
+
+describe('choosing providers', () => {
+  const order = (env: Record<string, string>) => {
+    for (const k of ['GEMINI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY', 'GROQ_API_KEY']) vi.stubEnv(k, env[k] ?? '');
+    const config = loadConfig(env);
+    const status = describeLlm(config);
+    const list = modelOrder(config).map((m) => m.model);
+    vi.unstubAllEnvs();
+    return { status, list };
+  };
+  const GROQ = 'openai/gpt-oss-120b';
+  it('puts the other provider ahead of a second model from the same one', () => {
+    expect(order({ LLM_PROVIDER: 'google,groq', GEMINI_API_KEY: 'x', GROQ_API_KEY: 'x' }).list).toEqual(['gemini-3.8-flash', GROQ, 'gemini-3.6-flash', 'gemini-3.5-flash-lite']);
+  });
+  it('applies LLM_MODEL and LLM_BACKUP_MODELS to the first provider only', () => {
+    expect(order({ LLM_PROVIDER: 'google, groq', LLM_MODEL: 'gemini-3.5-flash-lite', LLM_BACKUP_MODELS: 'none', GEMINI_API_KEY: 'x', GROQ_API_KEY: 'x' }).list).toEqual(['gemini-3.5-flash-lite', GROQ]);
+  });
+  it('never uses a key whose provider was not listed', () => {
+    expect(order({ LLM_PROVIDER: 'google', GEMINI_API_KEY: 'x', GROQ_API_KEY: 'x' }).list).not.toContain(GROQ);
+    expect(order({ LLM_PROVIDER: '', GROQ_API_KEY: 'x' }).status.ready).toBe(false);
+  });
+  it('skips a listed provider that has no key', () => {
+    expect(order({ LLM_PROVIDER: 'google,groq', LLM_MODEL: 'gemini-3.6-flash', GROQ_API_KEY: 'x' })).toMatchObject({ status: { ready: true, provider: 'groq', model: GROQ }, list: [GROQ] });
   });
 });
 

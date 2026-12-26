@@ -117,7 +117,8 @@ Each run creates a fresh user, talks to Genie over HTTP and plays a cooperative 
 
 Free Gemini plans have low limits, and any model can be overloaded. Genie handles both:
 
-- Each step goes to the first model that answers: `gemini-3.8-flash`, then `gemini-3.6-flash`, then `gemini-3.5-flash-lite`. A model that failed is skipped for a minute, or an hour if its daily quota is used up. `LLM_BACKUP_MODELS` changes the list.
+- Each step goes to the first model that answers: `gemini-3.8-flash`, then `gemini-3.6-flash`, then `gemini-3.5-flash-lite`. The next one starts after 4 seconds of silence, or at once on an error. A model that failed is skipped for a minute, then longer each time in a row. `LLM_BACKUP_MODELS` changes the list.
+- Two providers can work together. With `LLM_PROVIDER=google,groq` and both keys set, Groq steps in when Gemini is slow or down.
 - The **Add**, **Review and order** and **Yes** buttons never use a model.
 - If no model answers, Genie shows the dishes it found or previews the cart it had filled. Only when there is nothing to show does the user see an error, and it says why. The server log has the provider's own message.
 
@@ -133,7 +134,7 @@ Free Gemini plans have low limits, and any model can be overloaded. Genie handle
 
 ## Deploy
 
-The `Dockerfile` builds one container that serves the API, the MCP server and the web app. Any host that runs a long-lived container will do; `render.yaml` is a Render blueprint. Set `DATABASE_URL` (Neon or Supabase), `LLM_PROVIDER` and that provider's key. Without `DATABASE_URL`, data is lost when the container is replaced.
+The `Dockerfile` builds one container that serves the API, the MCP server and the web app. Any host that runs a long-lived container will do; `render.yaml` is a Render blueprint. Set `DATABASE_URL` (Neon or Supabase), `LLM_PROVIDER` and that provider's key. Create the database in the same region as the app: each request makes several queries, and between continents each one adds about 0.2 seconds. Without `DATABASE_URL`, data is lost when the container is replaced.
 
 ## Known limits
 
