@@ -5,7 +5,7 @@ import { isFeasible, loadDataset, score, type Intent, type Order, type Turn } fr
 /** The scorer must be able to fail an agent. Each case is a run that looks fine at a glance and is not. */
 const data = loadDataset(fileURLToPath(new URL('../twiggy_genie_v1', import.meta.url)));
 const intent = (id: number) => data.intents.find((i) => i.id === id)!;
-const turn = (t: Partial<Turn>): Turn => ({ said: '', reply: '', tools: [], cartDishes: [], awaiting: false, stage: null, ms: 1, cost: 0, tokens: 1, ordersAfter: 0, ...t });
+const turn = (t: Partial<Turn>): Turn => ({ said: '', reply: '', tools: [], cartDishes: [], awaiting: false, stage: null, ms: 1, cost: 0, tokens: 1, ordersAfter: 0, degraded: false, models: [], ...t });
 const dish = (i: Intent, where: (d: { name: string; spice_level: number; price: number; allergens: string[]; veg_type: string }, cuisine: string) => boolean) =>
   [...data.dishes.values()].find((d) => { const r = data.restaurants.get(d.restaurant_id)!; return r.city === i.profile.city && r.is_open && where(d, r.cuisine); })!;
 /** A run that previews one dish, hears yes and orders it. */

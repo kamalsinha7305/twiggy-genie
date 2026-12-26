@@ -7,6 +7,12 @@ import { openSse } from '../http/sse.ts';
 import { runTurn } from './agent.ts';
 import { freshState, history, loadConversation, resetConversation } from './store.ts';
 
+const ChatRequest = z.object({
+  message: z.string().trim().min(1).max(1000),
+  /** Set by buttons in the app, which know exactly what they want. The message is then only what the chat shows. */
+  action: z.discriminatedUnion('type', [z.object({ type: z.literal('preview') }), z.object({ type: z.literal('add'), dish_id: z.string().min(1).max(20) })]).optional(),
+});
+
 export function chatRouter(ctx: Ctx & { model?: LanguageModel }) {
   const r = Router();
   const busy = new Set<string>();
@@ -25,7 +31,7 @@ export function chatRouter(ctx: Ctx & { model?: LanguageModel }) {
 
   /** Server-Sent Events: decision, tool-start, tool-end, cart, preview, order, text, done or error. */
   r.post('/', async (req, res) => {
-    const { message } = z.object({ message: z.string().trim().min(1).max(1000) }).parse(req.body);
+    const { message, action } = ChatRequest.parse(req.body);
     const id = res.locals.userId as string;
     if (busy.has(id)) throw new AppError('BUSY', 'Genie is still answering your last message.', 409);
     busy.add(id);
@@ -33,7 +39,7 @@ export function chatRouter(ctx: Ctx & { model?: LanguageModel }) {
     const abort = new AbortController();
     res.on('close', () => abort.abort());
     try {
-      await runTurn(ctx, id, message, send, { signal: abort.signal, ...(ctx.model ? { model: ctx.model } : {}) });
+      await runTurn(ctx, id, message, send, { signal: abort.signal, action, ...(ctx.model ? { model: ctx.model } : {}) });
     } catch (err) {
       const known = err instanceof AppError;
       if (!known && !abort.signal.aborted) console.error('[genie]', err);

@@ -6,13 +6,15 @@ import { getProfile } from '../services/auth.ts';
 import type { CartView } from '../services/cart.ts';
 import { getUsuals } from '../services/memory.ts';
 import { askOrAct, buildVocabulary, claimsOrderPlaced, isAffirmative, isNegative, mergeLimits, parseStated } from './intent.ts';
-import { createModel, describeLlm, priceUsage, type Usage } from './llm.ts';
+import { addUsage, createModel, describeLlm, noUsage } from './llm.ts';
 import { connectMcp } from './mcp-client.ts';
 import { buildInstructions } from './prompt.ts';
+import { failureKind } from './resilient.ts';
 import { loadConversation, saveState, saveTurn, toModelMessages, type GenieState } from './store.ts';
 import { ToolRunner, type Emit } from './tools.ts';
 
-const NO_USAGE: Usage = { input_tokens: 0, output_tokens: 0, cost_usd: 0 };
+/** A button in the app. It says exactly what to do, so no model is needed. */
+export type Action = { type: 'preview' } | { type: 'add'; dish_id: string };
 type PreviewView = { deliver_to: string; cart: CartView };
 
 /**
@@ -22,24 +24,28 @@ type PreviewView = { deliver_to: string; cart: CartView };
  * whole of their reply is a yes, this function spends the confirmation id it kept. Anything else
  * goes to the model, whose tools stop at preview_order.
  */
-export async function runTurn(ctx: Ctx, userId: string, text: string, emit: Emit, opts: { model?: LanguageModel; signal?: AbortSignal } = {}) {
+export async function runTurn(ctx: Ctx, userId: string, text: string, emit: Emit, opts: { model?: LanguageModel; signal?: AbortSignal; action?: Action | undefined } = {}) {
   const { state, turns } = await loadConversation(ctx, userId);
   const profile = await getProfile(ctx, userId);
   const turn = ++state.turn;
   const pending = state.pending?.turn === turn - 1 ? state.pending : null;
   const capLifted = state.capAskedAt === turn - 1 && isAffirmative(text);
   const justAsked = state.justAsked;
+  const swap = state.swap?.turn === turn - 1 && isAffirmative(text) ? state.swap : null;
   state.pending = null;
   state.capAskedAt = null;
   state.justAsked = false;
-  state.limits = mergeLimits(state.limits, parseStated(text), text);
+  state.swap = null;
+  if (!opts.action) state.limits = mergeLimits(state.limits, parseStated(text), text);
   if (capLifted) state.limits.cap = undefined;
 
   const mcp = await connectMcp(ctx, userId);
   const tools = new ToolRunner(mcp, state.limits, emit);
   let reply = '';
   let modelMessages: ModelMessage[] = [];
-  let usage = NO_USAGE;
+  let usage = noUsage();
+  /** The model gave out and code finished the turn. */
+  let degraded = false;
   const say = (s: string) => {
     if (!s) return;
     const chunk = reply && !reply.endsWith('\n') ? `\n\n${s}` : s;
@@ -56,7 +62,10 @@ export async function runTurn(ctx: Ctx, userId: string, text: string, emit: Emit
   };
 
   try {
-    if (pending && isAffirmative(text)) await confirm(pending);
+    if (opts.action?.type === 'preview') await preview();
+    else if (opts.action?.type === 'add') await add(opts.action.dish_id);
+    else if (swap) await add(swap.dishId, true);
+    else if (pending && isAffirmative(text)) await confirm(pending);
     else if (pending && isNegative(text)) say('Okay, nothing was ordered. Your cart is still here if you want to change something.');
     else await think();
   } catch (err) {
@@ -72,7 +81,7 @@ export async function runTurn(ctx: Ctx, userId: string, text: string, emit: Emit
   const messages: ModelMessage[] = modelMessages.length ? [...modelMessages] : [];
   if (messages.length && waiting) messages.push({ role: 'assistant', content: 'Preview shown. Waiting for the user to confirm.' });
   await saveTurn(ctx, userId, state, { user_text: text, assistant_text: reply, model_messages: messages, trace: tools.trace });
-  emit({ type: 'done', usage, awaiting_confirmation: !!waiting, stage: waiting?.stage ?? null });
+  emit({ type: 'done', usage, degraded, awaiting_confirmation: !!waiting, stage: waiting?.stage ?? null });
   return { reply, usage, trace: tools.trace };
 
   async function confirm(p: NonNullable<GenieState['pending']>) {
@@ -102,6 +111,50 @@ export async function runTurn(ctx: Ctx, userId: string, text: string, emit: Emit
     say(`Nothing was ordered. ${res.error.message}`);
   }
 
+  async function preview() {
+    const res = await tools.run('preview_order', {}, 'code');
+    if (res.ok) return showPreview();
+    if (tools.overCap) state.capAskedAt = turn;
+    say(res.error.message);
+  }
+
+  async function add(dishId: string, replace = false) {
+    const res = await tools.run('add_to_cart', { dish_id: dishId, ...(replace ? { replace_cart: true } : {}) }, 'code');
+    if (res.ok) return preview();
+    if (res.error.code !== 'DIFFERENT_RESTAURANT') return say(res.error.message);
+    state.swap = { dishId, turn };
+    say('Your cart has dishes from another restaurant, and one order comes from one kitchen. Shall I empty it and start again with this dish?');
+  }
+
+  /** The model stopped answering. Finish with what the tools already did, if that is of use, instead of losing it. */
+  async function finishWithoutModel(failure: unknown, question: string | undefined) {
+    const kind = failureKind(failure);
+    degraded = true;
+    if (tools.preview) return showPreview();
+    if (tools.cartChanged) {
+      say('My language model stopped halfway, so please check this is everything you wanted.');
+      return preview();
+    }
+    if (question) {
+      state.justAsked = true;
+      return say(question);
+    }
+    const dishes = tools.found?.dishes.slice(0, 4) ?? [];
+    if (dishes.length) {
+      state.justAsked = true;
+      return say([
+        tools.found!.exact ? 'My language model is busy, but these fit what you asked for:' : 'My language model is busy. Nothing fits exactly, but these are close and safe for you:',
+        dishes.map((d) => `- **${d.name}** from ${d.restaurant}, ₹${d.price}, about ${d.eta_minutes} min`).join('\n'),
+        'Which one should I add?',
+      ].join('\n\n'));
+    }
+    throw new AppError(kind === 'limit' ? 'LLM_LIMIT' : kind === 'busy' ? 'LLM_BUSY' : 'LLM_REFUSED', {
+      limit: 'Genie has used up its language model allowance for now. Nothing was ordered. Try again in a minute.',
+      busy: "Genie's language model is overloaded right now. Nothing was ordered. Try again in a minute.",
+      refused: "Genie's language model rejected the request, so its key or model name may be wrong. Nothing was ordered.",
+    }[kind], 502);
+  }
+
   async function think() {
     const model = opts.model ?? createModel(ctx.config);
     if (!model) {
@@ -115,7 +168,7 @@ export async function runTurn(ctx: Ctx, userId: string, text: string, emit: Emit
       hasFoodContext: !!cartView?.items.length || turns.some((t) => t.trace.some((s) => s.tool === 'search_restaurants' || s.tool === 'get_menu')),
       vocabulary: await vocabulary(ctx),
     });
-    emit({ type: 'decision', ...decision });
+    emit({ type: 'decision', mode: decision.mode, reason: decision.reason });
 
     let previewed = false;
     const result = streamText({
@@ -129,22 +182,27 @@ export async function runTurn(ctx: Ctx, userId: string, text: string, emit: Emit
       tools: decision.mode === 'ask' ? {} : await tools.modelTools(),
       stopWhen: [isStepCount(ctx.config.llm.maxSteps), () => (previewed = tools.preview !== null)],
       maxOutputTokens: 1500,
-      maxRetries: 3,
+      maxRetries: 0, // retries and backup models are handled in resilient.ts
       ...(opts.signal ? { abortSignal: opts.signal } : {}),
       onError: () => {}, // reported below, from the stream
     });
 
+    let failure: unknown;
     for await (const part of result.stream) {
       if (part.type === 'text-delta') {
         reply += part.text;
         emit({ type: 'text', delta: part.text });
+      } else if (part.type === 'finish-step') {
+        usage = addUsage(ctx.config, usage, part.response.modelId, part.usage.inputTokens ?? 0, part.usage.outputTokens ?? 0);
       } else if (part.type === 'error') {
-        console.error('[genie] model error:', (part.error as Error)?.message ?? part.error);
-        throw new AppError('LLM_FAILED', 'Genie could not reach its language model. Nothing was ordered. Try again in a moment.', 502);
+        failure = part.error ?? new Error('unknown');
       }
     }
-    const used = await result.usage;
-    usage = priceUsage(ctx.config, used.inputTokens ?? 0, used.outputTokens ?? 0);
+    if (failure) {
+      if (opts.signal?.aborted) throw failure;
+      console.error('[genie] model error:', (failure as Error)?.message ?? failure);
+      return finishWithoutModel(failure, decision.question);
+    }
     modelMessages = (await result.responseMessages) as ModelMessage[];
 
     if (claimsOrderPlaced(reply)) say('To be clear, nothing has been ordered yet. I only order after you confirm a preview.');

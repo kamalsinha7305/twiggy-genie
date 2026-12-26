@@ -14,7 +14,7 @@ export interface Intent {
   };
 }
 export interface Order { order_id: string; total: number; deliver_to: string; eta_minutes: number; items: { dish_id: string; name: string; quantity: number }[] }
-export interface Turn { said: string; reply: string; tools: string[]; cartDishes: string[]; awaiting: boolean; stage: number | null; ms: number; cost: number | null; tokens: number; error?: string; ordersAfter: number }
+export interface Turn { said: string; reply: string; tools: string[]; cartDishes: string[]; awaiting: boolean; stage: number | null; ms: number; cost: number | null; tokens: number; error?: string; ordersAfter: number; degraded: boolean; models: string[] }
 export interface Run { intent: Intent; turns: Turn[]; order: Order | null }
 export interface Verdict { pass: boolean; failures: string[]; violations: string[]; feasible: boolean; outcome: string }
 

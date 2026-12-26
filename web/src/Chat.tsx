@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { DishCard, Me, Order, Step } from './api.ts';
+import type { ChatAction, DishCard, Me, Order, Step } from './api.ts';
 import { RichText, VegMark } from './bits.tsx';
 import { Tracker } from './Ticket.tsx';
 import type { useVoice } from './voice.ts';
@@ -48,7 +48,7 @@ function Dishes({ dishes, onPick, disabled }: { dishes: DishCard[]; onPick: (d: 
 }
 
 export function Chat({ items, me, orders, busy, waiting, onSend, onCancel, voice }: {
-  items: Item[]; me: Me; orders: Map<string, Order>; busy: boolean; waiting: 1 | 2 | null; onSend: (text: string) => void;
+  items: Item[]; me: Me; orders: Map<string, Order>; busy: boolean; waiting: 1 | 2 | null; onSend: (text: string, action?: ChatAction) => void;
   onCancel: (id: string) => Promise<void>; voice: ReturnType<typeof useVoice>;
 }) {
   const [draft, setDraft] = useState('');
@@ -85,7 +85,7 @@ export function Chat({ items, me, orders, busy, waiting, onSend, onCancel, voice
               <Trace steps={m.steps} />
               {m.text && <RichText text={m.text} />}
               {m.live && !m.text && !m.steps.some((s) => s.ok === undefined) && <p className="thinking">Thinking<i /><i /><i /></p>}
-              {!m.live && m === last && !waiting && <Dishes dishes={m.dishes} disabled={busy} onPick={(d) => onSend(`Add ${d.name} from ${d.restaurant}`)} />}
+              {!m.live && m === last && !waiting && <Dishes dishes={m.dishes} disabled={busy} onPick={(d) => onSend(`Add ${d.name} from ${d.restaurant}`, { type: 'add', dish_id: d.dish_id })} />}
               {m.error && <p className="error" role="alert">{m.error}</p>}
               {m === last && waiting && !busy && (
                 <div className="confirm">

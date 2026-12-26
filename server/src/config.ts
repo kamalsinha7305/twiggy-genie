@@ -40,6 +40,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     llm: {
       provider: (env.LLM_PROVIDER ?? '').toLowerCase(),
       model: env.LLM_MODEL ?? '',
+      /** Models to try when the first is busy or over its quota. Unset: the provider's own list. "none": no backup. */
+      backups: env.LLM_BACKUP_MODELS || undefined,
+      /** How long a model may stay silent before the next one is tried. */
+      timeoutMs: num(env.LLM_TIMEOUT_SEC, 15) * 1000,
       priceIn: env.LLM_PRICE_IN ? num(env.LLM_PRICE_IN, 0) : undefined,
       priceOut: env.LLM_PRICE_OUT ? num(env.LLM_PRICE_OUT, 0) : undefined,
       maxSteps: num(env.LLM_MAX_STEPS, 10),

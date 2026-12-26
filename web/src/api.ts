@@ -40,9 +40,12 @@ export type ChatEvent =
   | { type: 'done'; awaiting_confirmation: boolean; stage: number | null }
   | { type: 'error'; error: { code: string; message: string } };
 
+/** What a button means, so the server can do it without asking the language model. */
+export type ChatAction = { type: 'preview' } | { type: 'add'; dish_id: string };
+
 /** POST that answers with Server-Sent Events. */
-export async function streamChat(message: string, onEvent: (e: ChatEvent) => void) {
-  const res = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message }) });
+export async function streamChat(message: string, onEvent: (e: ChatEvent) => void, action?: ChatAction) {
+  const res = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message, action }) });
   if (!res.ok || !res.body) {
     const data = await res.json().catch(() => ({}));
     throw new ApiError(data.error?.code ?? 'ERROR', data.error?.message ?? 'Genie could not answer.', res.status);

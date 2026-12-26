@@ -113,6 +113,14 @@ Each run creates a fresh user, talks to Genie over HTTP and plays a cooperative 
 | Good to have | Streaming replies with a readable tool trace. "Your usual" from past orders. Live tracking pushed into the chat over SSE. |
 | Bonus | Voice in and out, using the browser's speech engine (Chrome and Edge; Chrome sends the audio to Google). Hinglish, including "haan, kar do" as a yes. Opening suggestions by time of day. |
 
+## When the language model is busy
+
+Free Gemini plans have low limits, and any model can be overloaded. Genie handles both:
+
+- Each step goes to the first model that answers: `gemini-3.8-flash`, then `gemini-3.6-flash`, then `gemini-3.5-flash-lite`. A model that failed is skipped for a minute, or an hour if its daily quota is used up. `LLM_BACKUP_MODELS` changes the list.
+- The **Add**, **Review and order** and **Yes** buttons never use a model.
+- If no model answers, Genie shows the dishes it found or previews the cart it had filled. Only when there is nothing to show does the user see an error, and it says why. The server log has the provider's own message.
+
 ## Decisions worth knowing
 
 - **Prices**: the dataset has no fees, so a total is the sum of its dishes. Tax is included and delivery is free.

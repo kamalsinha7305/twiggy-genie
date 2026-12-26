@@ -7,7 +7,7 @@ import { startApp, type App } from './helpers.ts';
  * Genie with a scripted model, so these tests cover the code around the model: what it is allowed to do,
  * what it can see, and what happens when it misbehaves. How well a real model chooses is measured in evals/.
  */
-export type Step = { text?: string; calls?: [string, object][] };
+export type Step = { text?: string; calls?: [string, object][]; /** The model call fails with this HTTP status. */ fail?: number };
 let script: Step[] = [];
 /** Every request the model received, newest last. */
 export const prompts: any[] = [];
@@ -15,6 +15,7 @@ export const model = new MockLanguageModelV4({
   doStream: async (options: any) => {
     prompts.push(options);
     const step = script.shift() ?? { text: '(script ended)' };
+    if (step.fail) throw Object.assign(new Error('scripted failure'), { statusCode: step.fail });
     let n = 0;
     return {
       stream: simulateReadableStream({

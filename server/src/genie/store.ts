@@ -12,8 +12,10 @@ export interface GenieState {
   justAsked: boolean;
   /** A preview was refused for going over the stated cap. A "yes" next turn lifts it. */
   capAskedAt: number | null;
+  /** A tapped dish is from another restaurant. A "yes" next turn starts a new cart with it. */
+  swap: { dishId: string; turn: number } | null;
 }
-export const freshState = (): GenieState => ({ turn: 0, pending: null, limits: { allergens: [] }, justAsked: false, capAskedAt: null });
+export const freshState = (): GenieState => ({ turn: 0, pending: null, limits: { allergens: [] }, justAsked: false, capAskedAt: null, swap: null });
 
 export interface TraceStep {
   id: string;

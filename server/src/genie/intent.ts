@@ -112,7 +112,12 @@ export function mergeLimits(prev: Limits, said: Stated, text: string): Limits {
 }
 
 // ---------- ask or act ----------
-export interface AskOrAct { mode: 'ask' | 'act'; reason: string }
+export interface AskOrAct {
+  mode: 'ask' | 'act';
+  reason: string;
+  /** On ask: a ready question, used only when no model is available to phrase one. */
+  question?: string;
+}
 
 const SPECIFIC: [RegExp, string][] = [
   [/₹|\b(rs|rupees|cheap|budget|under|below|sasta)\b|\b\d{2,}\b/i, 'price or time'],
@@ -133,13 +138,13 @@ const EDIT = /\b(make (?:it|that|them)|double (?:it|that)|one more|another|same 
 export function askOrAct(text: string, s: { hasFoodContext: boolean; justAsked: boolean; vocabulary: string[] }): AskOrAct {
   if (s.justAsked) return { mode: 'act', reason: 'The last reply was already a question, so use what the user gave and sensible defaults.' };
   if (EDIT.test(text) && !s.hasFoodContext && !mentionsFood(text, s.vocabulary)) {
-    return { mode: 'ask', reason: 'The user wants to change something, but the cart is empty and no dish has been discussed.' };
+    return { mode: 'ask', reason: 'The user wants to change something, but the cart is empty and no dish has been discussed.', question: 'Your cart is empty right now. Which dish did you have in mind?' };
   }
   if (NOT_AN_ORDER.test(text)) return { mode: 'act', reason: 'Not a food choice.' };
   const detail = SPECIFIC.find(([re]) => re.test(text));
   if (detail) return { mode: 'act', reason: `The user gave a detail: ${detail[1]}.` };
   if (mentionsFood(text, s.vocabulary)) return { mode: 'act', reason: 'The user named a food.' };
-  if (HUNGRY.test(text) && !s.hasFoodContext) return { mode: 'ask', reason: 'The user wants food but gave no dish, cuisine, taste or price.' };
+  if (HUNGRY.test(text) && !s.hasFoodContext) return { mode: 'ask', reason: 'The user wants food but gave no dish, cuisine, taste or price.', question: 'Happy to help! Are you in the mood for something spicy, something light, or something sweet?' };
   return { mode: 'act', reason: 'No rule applies, so the model decides.' };
 }
 

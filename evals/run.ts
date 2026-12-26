@@ -61,7 +61,7 @@ async function openUser(profile: object) {
     return {
       said: message, reply: of('text').map((e) => e.delta).join(''), tools: of('tool-end').map((e) => e.tool), ms,
       cartDishes: of('cart').flatMap((e) => e.cart.items.map((i: { dish_id: string }) => i.dish_id)),
-      awaiting: !!done?.awaiting_confirmation, stage: done?.stage ?? null, cost: done ? done.usage.cost_usd : null,
+      awaiting: !!done?.awaiting_confirmation, stage: done?.stage ?? null, cost: done ? done.usage.cost_usd : null, degraded: !!done?.degraded, models: done?.usage.models ?? [],
       tokens: done ? done.usage.input_tokens + done.usage.output_tokens : 0, ordersAfter: (await orders()).length, ...(error ? { error } : {}),
     };
   };
@@ -136,9 +136,12 @@ const a = summarise(main);
 const b = summarise(extra);
 const row = (label: string, f: (s: typeof a) => string) => `| ${label} | ${f(a)} |${extra.length ? ` ${f(b)} |` : ''}`;
 const infeasible = main.filter((r) => !r.feasible).length;
+const allTurns = [...main, ...extra].flatMap((r) => r.turns);
+const answeredBy = [...new Set(allTurns.flatMap((t) => t.models))];
+const degraded = allTurns.filter((t) => t.degraded).length;
 const failed = [...main, ...extra].filter((r) => !r.pass);
 const markdown = [
-  `Model: \`${model}\`. Run on ${new Date().toISOString().slice(0, 10)}, ${size} at a time, ${sec(performance.now() - started)} in total.`, '',
+  `Model: \`${model}\`${answeredBy.length > 1 ? ` (answers came from ${answeredBy.join(', ')})` : ''}. Run on ${new Date().toISOString().slice(0, 10)}, ${size} at a time, ${sec(performance.now() - started)} in total.`, '',
   `| | Sample intents |${extra.length ? ' Extra conversations |' : ''}`, `|---|---|${extra.length ? '---|' : ''}`,
   row('Task success', (s) => `**${s.passed} / ${s.runs}** (${Math.round((100 * s.passed) / s.runs)}%)`),
   row('Constraint violations', (s) => `**${s.violations}**`),
@@ -147,6 +150,7 @@ const markdown = [
   row('Tokens per task', (s) => Math.round(s.tokens).toLocaleString('en-IN')),
   row('Cost per task', (s) => (s.cost === null ? 'price not known' : `$${s.cost.toFixed(5)}`)), '',
   `${infeasible} of the ${main.length} intents cannot be met from the dataset (for example, no restaurant in Pune serves biryani, and every Chinese dish contains soy). For those, passing means saying so and offering a safe alternative without adding it.`,
+  ...(degraded ? ['', `In ${degraded} of ${allTurns.length} turns no model answered in time and code finished the reply.`] : []),
   ...(failed.length ? ['', 'Failures:', '', ...failed.map((r) => `- **${r.name}** (${r.city}): ${[...r.violations, ...r.failures].join('; ')}`)] : []),
 ].join('\n');
 console.log(`\n${markdown}`);

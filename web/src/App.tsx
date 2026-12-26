@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, ApiError, streamChat, type Cart, type ChatEvent, type Me, type Meta, type Order, type Step } from './api.ts';
+import { api, ApiError, streamChat, type Cart, type ChatAction, type ChatEvent, type Me, type Meta, type Order, type Step } from './api.ts';
 import { DIET_LABEL, Logo, niceAllergen } from './bits.tsx';
 import { Chat, type Item } from './Chat.tsx';
 import { ConnectDialog, ProfileDialog } from './Dialogs.tsx';
@@ -78,7 +78,7 @@ function Counter({ meta, me, reload, signOut }: { meta: Meta; me: Me; reload: ()
   }, [onOrder]);
 
   const speakRef = useRef<(t: string) => void>(() => {});
-  const send = useCallback(async (text: string) => {
+  const send = useCallback(async (text: string, action?: ChatAction) => {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
@@ -98,7 +98,7 @@ function Counter({ meta, me, reload, signOut }: { meta: Meta; me: Me; reload: ()
           case 'done': return setWaiting(e.awaiting_confirmation ? (e.stage === 2 ? 2 : 1) : null);
           case 'error': return patch((g) => ({ ...g, error: e.error.message }));
         }
-      });
+      }, action);
     } catch (e) {
       patch((g) => ({ ...g, error: (e as Error).message }));
     }
@@ -107,7 +107,8 @@ function Counter({ meta, me, reload, signOut }: { meta: Meta; me: Me; reload: ()
     busyRef.current = false;
     setBusy(false);
   }, []);
-  const voice = useVoice(send);
+  const sendSpoken = useCallback((text: string) => void send(text), [send]);
+  const voice = useVoice(sendSpoken);
   speakRef.current = voice.speak;
 
   const setQuantity = async (dishId: string, quantity: number) => {
@@ -139,7 +140,7 @@ function Counter({ meta, me, reload, signOut }: { meta: Meta; me: Me; reload: ()
       {!meta.llm.ready && <p className="notice" role="status">Genie has no language model yet, so chat is off. {meta.llm.problem} The MCP server works without one.</p>}
       <main className={`stage ${showCart ? 'cart-open' : ''}`}>
         <Chat items={items} me={me} orders={orders} busy={busy} waiting={waiting} onSend={send} onCancel={cancel} voice={voice} />
-        <aside><Ticket cart={cart} order={latest && !items.some((i) => i.kind === 'order' && i.orderId === latest.order_id) ? latest : null} busy={busy} error={cartError} onQuantity={setQuantity} onCancel={cancel} onReview={() => send('Show me the final bill for my cart')} /></aside>
+        <aside><Ticket cart={cart} order={latest && !items.some((i) => i.kind === 'order' && i.orderId === latest.order_id) ? latest : null} busy={busy} error={cartError} onQuantity={setQuantity} onCancel={cancel} onReview={() => send('Show me the final bill for my cart', { type: 'preview' })} /></aside>
       </main>
       <button className="cart-toggle" onClick={() => setShowCart(!showCart)} aria-expanded={showCart}>
         {showCart ? 'Back to chat' : cart?.item_count ? `Cart: ${cart.item_count} item${cart.item_count > 1 ? 's' : ''}, ₹${cart.total}` : 'Cart is empty'}

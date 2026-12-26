@@ -19,6 +19,8 @@ export class ToolRunner {
   preview: { confirmationId: string; view: Json } | null = null;
   cartChanged = false;
   overCap = false;
+  /** Dishes from the last search, and whether they match or are only alternatives. */
+  found: { dishes: DishCard[]; exact: boolean } | null = null;
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly mcp: McpConnection, private readonly limits: Limits, private readonly emit: Emit) {}
@@ -72,6 +74,7 @@ export class ToolRunner {
   }
 
   private observe(name: string, data: Json) {
+    if (name === 'search_restaurants') this.found = { dishes: dishCards(name, data), exact: (data.restaurants as unknown[]).length > 0 };
     if (name === 'add_to_cart' || name === 'update_cart_item') {
       this.cartChanged = true;
       this.preview = null; // the server has just invalidated it too

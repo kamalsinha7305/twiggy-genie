@@ -77,6 +77,12 @@ Eight descriptions carry instructions of three kinds. Each has a structural answ
 
 On top of that, descriptions are screened when seeded. Suspicious sentences are dropped, the raw text stays in a column that no query reads, and Genie removes descriptions altogether before the model sees a tool result.
 
+## When a model fails
+
+A turn takes several model calls, so one overloaded call used to lose the whole turn, including a cart already filled. `resilient.ts` wraps several models as one. Each step goes to the first model that sends content within 15 seconds, so a switch keeps every tool result so far. A reply that has started never changes model midway, because the user has already read part of it.
+
+If every model fails, code finishes the turn from what the tools did. It never orders: it can only show dishes, show a preview, or ask. The `done` event marks such turns `degraded`, and the evals count them.
+
 ## Data model
 
 `users`, `profiles`, `auth_tokens` · `restaurants`, `dishes` · `carts`, `cart_items` · `confirmations` · `orders`, `order_items`, `order_events` · `conversations`, `chat_turns`
@@ -105,4 +111,5 @@ Each order stores when its next step is due. A timer advances due orders every s
 
 - The text screener replaced zero-width characters with spaces, so "ignore" with a hidden character inside it got through as "Ig nore". Hidden characters are now deleted, and finding one flags the text.
 - A preview could still be confirmed after a later turn had failed halfway. Failed turns now drop it.
+- On the live site, one overloaded Gemini call ended the whole turn, with no time limit. Genie now switches models and keeps the work done so far.
 - Order timelines were sorted by clock time, which clock skew between app and database could scramble. They now follow the lifecycle.
